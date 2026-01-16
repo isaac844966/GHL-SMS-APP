@@ -1,0 +1,184 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+
+enum SmsDirection {
+  OUTGOING
+  INCOMING
+}
+
+enum SmsStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+}
+
+enum WalletTransactionType {
+  DEBIT
+  CREDIT
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+enum AuditAction {
+  SMS_SENT
+  SMS_FAILED
+  WALLET_DEBIT
+  WALLET_CREDIT
+  PAYMENT_SUCCESS
+  PAYMENT_FAILED
+  OAUTH_INSTALL
+  OAUTH_UNINSTALL
+  ADMIN_ACTION
+}
+
+
+
+model Agency {
+  id                 String   @id @default(uuid())
+  ghlAgencyId        String   @unique
+  name               String
+
+  encryptedAccessToken  String
+  encryptedRefreshToken String
+
+  locations          Location[]
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+
+
+model Location {
+  id              String   @id @default(uuid())
+  ghlLocationId   String   @unique
+  name            String
+
+  agencyId        String
+  agency          Agency  @relation(fields: [agencyId], references: [id])
+
+  phoneNumber     String?  // Nigerian local number
+  smsProvider     String   // e.g. Termii, Sendchamp
+
+  wallet          Wallet?
+  smsMessages     SmsMessage[]
+  payments        Payment[]
+  auditLogs       AuditLog[]
+
+  isActive        Boolean  @default(true)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+
+
+model Wallet {
+  id          String   @id @default(uuid())
+  locationId String   @unique
+  location   Location @relation(fields: [locationId], references: [id])
+
+  balance     Int      @default(0) // store in kobo or SMS units
+  currency    String   @default("NGN")
+
+  transactions WalletTransaction[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+
+
+model WalletTransaction {
+  id          String   @id @default(uuid())
+  walletId    String
+  wallet      Wallet   @relation(fields: [walletId], references: [id])
+
+  type        WalletTransactionType
+  amount      Int
+  reason      String
+  reference   String?
+
+  balanceAfter Int
+
+  createdAt   DateTime @default(now())
+}
+
+
+
+model SmsMessage {
+  id              String   @id @default(uuid())
+  locationId      String
+  location        Location @relation(fields: [locationId], references: [id])
+
+  contactId       String?
+  to              String
+  from            String
+  message         String
+
+  direction       SmsDirection
+  status          SmsStatus
+
+  cost            Int
+  providerMessageId String?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+
+
+model Payment {
+  id              String   @id @default(uuid())
+  locationId      String
+  location        Location @relation(fields: [locationId], references: [id])
+
+  paystackRef     String   @unique
+  amount          Int
+  currency        String   @default("NGN")
+
+  status          PaymentStatus
+  rawResponse     Json?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  locationId   String?
+  location     Location? @relation(fields: [locationId], references: [id])
+
+  action       AuditAction
+  description  String
+
+  metadata     Json?
+
+  createdAt    DateTime @default(now())
+}
+
+
+
+model AdminUser {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+
+  role         String   // SUPER_ADMIN, SUPPORT, FINANCE
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
