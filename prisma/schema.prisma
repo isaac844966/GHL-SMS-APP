@@ -7,10 +7,17 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/////////////////////////
+// ENUMS
+/////////////////////////
 
 enum SmsDirection {
   OUTGOING
   INCOMING
+}
+
+enum SmsProvider {
+  TERMII
 }
 
 enum SmsStatus {
@@ -18,6 +25,20 @@ enum SmsStatus {
   SENT
   DELIVERED
   FAILED
+}
+
+enum SmsChannel {
+  GENERIC
+  DND
+  WHATSAPP
+  VOICE
+}
+
+enum SmsType {
+  PLAIN
+  UNICODE
+  ENCRYPTED
+  VOICE
 }
 
 enum WalletTransactionType {
@@ -31,6 +52,12 @@ enum PaymentStatus {
   FAILED
 }
 
+enum SenderIdStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum AuditAction {
   SMS_SENT
   SMS_FAILED
@@ -40,25 +67,33 @@ enum AuditAction {
   PAYMENT_FAILED
   OAUTH_INSTALL
   OAUTH_UNINSTALL
+  SENDER_ID_REQUEST
+  SENDER_ID_APPROVED
+  SENDER_ID_REJECTED
   ADMIN_ACTION
 }
 
-
+/////////////////////////
+// AGENCY (GHL)
+/////////////////////////
 
 model Agency {
-  id                 String   @id @default(uuid())
-  ghlAgencyId        String   @unique
-  name               String
+  id                     String   @id @default(uuid())
+  ghlAgencyId            String   @unique
+  name                   String
 
-  encryptedAccessToken  String
-  encryptedRefreshToken String
+  encryptedAccessToken   String
+  encryptedRefreshToken  String
 
-  locations          Location[]
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  locations              Location[]
+
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
 }
 
-
+/////////////////////////
+// LOCATION (GHL SUB-ACCOUNT)
+/////////////////////////
 
 model Location {
   id              String   @id @default(uuid())
@@ -68,117 +103,194 @@ model Location {
   agencyId        String
   agency          Agency  @relation(fields: [agencyId], references: [id])
 
-  phoneNumber     String?  // Nigerian local number
-  smsProvider     String   // e.g. Termii, Sendchamp
+  phoneNumber     String
+  smsProvider     SmsProvider @default(TERMII)
 
-  wallet          Wallet?
+  wallet          Wallet?x
+  senderIds       SenderId[]
   smsMessages     SmsMessage[]
   payments        Payment[]
   auditLogs       AuditLog[]
+  webhooks        WebhookLog[]
 
-  isActive        Boolean  @default(true)
+  isActive        Boolean @default(true)
 
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 }
 
+/////////////////////////
+// SENDER ID (TERMII)
+/////////////////////////
 
+model SenderId {
+  id                   String   @id @default(uuid())
+  locationId           String
+  location             Location @relation(fields: [locationId], references: [id])
+
+  senderId             String
+  company              String
+  useCase              String
+  country              String   @default("Nigeria")
+
+  provider             String   @default("TERMII")
+  providerRef          String?
+  providerCreatedAt    DateTime?
+
+  status               SenderIdStatus @default(PENDING)
+  rejectionReason      String?
+  isActive             Boolean @default(false)
+
+  smsMessages          SmsMessage[]
+
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([locationId, senderId])
+}
+
+/////////////////////////
+// WALLET
+/////////////////////////
 
 model Wallet {
-  id          String   @id @default(uuid())
-  locationId String   @unique
-  location   Location @relation(fields: [locationId], references: [id])
+  id            String   @id @default(uuid())
+  locationId    String   @unique
+  location      Location @relation(fields: [locationId], references: [id])
 
-  balance     Int      @default(0) // store in kobo or SMS units
-  currency    String   @default("NGN")
+  balance       Int      @default(0) // kobo
+  currency      String   @default("NGN")
 
-  transactions WalletTransaction[]
+  transactions  WalletTransaction[]
 
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 }
 
-
+/////////////////////////
+// WALLET TRANSACTIONS
+/////////////////////////
 
 model WalletTransaction {
-  id          String   @id @default(uuid())
-  walletId    String
-  wallet      Wallet   @relation(fields: [walletId], references: [id])
+  id            String   @id @default(uuid())
+  walletId      String
+  wallet        Wallet   @relation(fields: [walletId], references: [id])
 
-  type        WalletTransactionType
-  amount      Int
-  reason      String
-  reference   String?
+  type          WalletTransactionType
+  amount        Int
+  reason        String
+  reference     String?
+  balanceAfter  Int
 
-  balanceAfter Int
-
-  createdAt   DateTime @default(now())
+  createdAt     DateTime @default(now())
 }
 
-
+/////////////////////////
+// SMS MESSAGES (SINGLE & BULK)
+/////////////////////////
 
 model SmsMessage {
-  id              String   @id @default(uuid())
-  locationId      String
-  location        Location @relation(fields: [locationId], references: [id])
+  id                String   @id @default(uuid())
 
-  contactId       String?
-  to              String
-  from            String
-  message         String
+  locationId        String
+  location          Location @relation(fields: [locationId], references: [id])
 
-  direction       SmsDirection
-  status          SmsStatus
+  senderIdId        String?
+  senderId          SenderId? @relation(fields: [senderIdId], references: [id])
 
-  cost            Int
+  to                String
+  from              String
+  message           String
+
+  channel           SmsChannel
+  type              SmsType
+  direction         SmsDirection
+  status            SmsStatus
+
+  pages             Int
+  cost              Int
+
+  isBulk            Boolean  @default(false)  // true if part of bulk
+  bulkId            String?                     // optional bulk campaign ID
+  bulkRecipientIndex Int?                       // position in bulk array
+
+  encryptionAlgo    String?
+  encryptionKeyRef  String?
+  iv                String?
+
   providerMessageId String?
+  providerResponse  Json?
 
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 }
 
-
+/////////////////////////
+// PAYMENTS (PAYSTACK)
+/////////////////////////
 
 model Payment {
-  id              String   @id @default(uuid())
-  locationId      String
-  location        Location @relation(fields: [locationId], references: [id])
+  id            String   @id @default(uuid())
 
-  paystackRef     String   @unique
-  amount          Int
-  currency        String   @default("NGN")
+  locationId    String
+  location      Location @relation(fields: [locationId], references: [id])
 
-  status          PaymentStatus
-  rawResponse     Json?
+  paystackRef   String   @unique
+  amount        Int
+  currency      String   @default("NGN")
 
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  status        PaymentStatus
+  rawResponse   Json?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 }
 
+/////////////////////////
+// WEBHOOK LOGS (TERMII)
+/////////////////////////
 
+model WebhookLog {
+  id            String   @id @default(uuid())
+
+  locationId    String?
+  location      Location? @relation(fields: [locationId], references: [id])
+
+  event         String
+  payload       Json
+  processed     Boolean @default(false)
+
+  createdAt     DateTime @default(now())
+}
+
+/////////////////////////
+// AUDIT LOGS
+/////////////////////////
 
 model AuditLog {
-  id           String   @id @default(uuid())
-  locationId   String?
-  location     Location? @relation(fields: [locationId], references: [id])
+  id            String   @id @default(uuid())
 
-  action       AuditAction
-  description  String
+  locationId    String?
+  location      Location? @relation(fields: [locationId], references: [id])
 
-  metadata     Json?
+  action        AuditAction
+  description   String
+  metadata      Json?
 
-  createdAt    DateTime @default(now())
+  createdAt     DateTime @default(now())
 }
 
-
+/////////////////////////
+// ADMIN USERS (TOTAL REACH)
+/////////////////////////
 
 model AdminUser {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
+  id            String   @id @default(uuid())
 
-  role         String   // SUPER_ADMIN, SUPPORT, FINANCE
+  email         String   @unique
+  passwordHash  String
+  role          String   // SUPER_ADMIN, SUPPORT, FINANCE
 
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 }

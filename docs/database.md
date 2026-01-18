@@ -1,369 +1,205 @@
+## 📊 Entity Relationship (ER) Diagrams
 
-````markdown
-# 📘 Database Documentation
+This section visualizes how all database entities relate to each other.
 
-## GHL SMS For Nigerians – Backend
+The diagrams use **Mermaid ER syntax**, which is supported by GitHub Markdown.
 
-### ER Diagram (Mermaid)
+---
+
+## 🧱 High-Level System ER Diagram
 
 ```mermaid
 erDiagram
     Agency ||--o{ Location : owns
-    Location ||--o{ SmsMessage : logs
-    Location ||--o{ Wallet : has
+    Location ||--|| Wallet : has
     Wallet ||--o{ WalletTransaction : records
-    Location ||--o{ Payment : receives
-    Location ||--o{ AuditLog : tracks
-````
 
----
+    Location ||--o{ SmsMessage : sends
+    Location ||--o{ SenderId : registers
+    SenderId ||--o{ SmsMessage : used_by
 
-## 1. Overview
+    Location ||--o{ Payment : funds
+    Location ||--o{ WebhookLog : receives
+    Location ||--o{ AuditLog : logs
 
-The database is designed to support a **multi-tenant, secure, auditable SMS billing system** built on top of GoHighLevel’s **Agency → Location** model.
-
-### Core Principles
-
-* **Strict isolation per location (sub-account)**
-* **Wallet-based billing**
-* **Full SMS traceability**
-* **Immutable audit logs**
-* **Paystack-backed payments**
-* **Encrypted secrets & tokens**
-
-The database is the **single source of truth** for:
-
-* Billing
-* SMS usage
-* Payments
-* Compliance & audits
-
----
-
-## 2. High-Level Entity Relationships
-
-```
-Agency
- └── Location
-      ├── Wallet
-      │    └── WalletTransaction
-      ├── SmsMessage
-      ├── Payment
-      └── AuditLog
+    AdminUser ||--o{ AuditLog : performs
 ```
 
-Each **Location** (GHL sub-account) operates independently:
+---
 
-* Its own wallet
-* Its own SMS history
-* Its own payments
-* Its own audit trail
+## 🏢 Agency → Location Structure
+
+```mermaid
+erDiagram
+    Agency {
+        String id
+        String ghlAgencyId
+        String name
+    }
+
+    Location {
+        String id
+        String ghlLocationId
+        String name
+        String phoneNumber
+        Boolean isActive
+    }
+
+    Agency ||--o{ Location : has
+```
+
+**Explanation**
+
+* One **Agency** can manage multiple **Locations**
+* Each **Location** is a GoHighLevel sub-account
 
 ---
 
-## 3. Agency
+## 💰 Wallet & Transactions
 
-### Purpose
+```mermaid
+erDiagram
+    Location ||--|| Wallet : owns
+    Wallet ||--o{ WalletTransaction : logs
 
-Represents a **GoHighLevel Agency** that installs the app.
+    Wallet {
+        String id
+        Int balance
+        String currency
+    }
 
-### Responsibilities
+    WalletTransaction {
+        String id
+        Int amount
+        WalletTransactionType type
+        Int balanceAfter
+    }
+```
 
-* Stores encrypted OAuth credentials
-* Owns multiple locations (sub-accounts)
-* Serves as the top-level tenant boundary
+**Explanation**
 
-### Key Fields
-
-| Field                   | Description                        |
-| ----------------------- | ---------------------------------- |
-| `ghlAgencyId`           | Unique ID from GoHighLevel         |
-| `encryptedAccessToken`  | AES-encrypted GHL access token     |
-| `encryptedRefreshToken` | AES-encrypted refresh token        |
-| `locations`             | All sub-accounts under this agency |
-
-### Relationships
-
-* **One Agency → Many Locations**
-
-### Notes
-
-* Tokens are **never stored in plaintext**
-* Used only for GHL API calls
+* Every location has exactly **one wallet**
+* Every credit or debit creates a **wallet transaction**
+* Wallet transactions are **immutable**
 
 ---
 
-## 4. Location (Sub-Account)
+## ✉️ SMS Messaging (Single & Bulk)
 
-### Purpose
+```mermaid
+erDiagram
+    Location ||--o{ SmsMessage : sends
+    SenderId ||--o{ SmsMessage : signs
 
-Represents a **GoHighLevel Location (Sub-account)**.
+    SmsMessage {
+        String id
+        String to
+        String from
+        String message
+        SmsStatus status
+        Boolean isBulk
+        String bulkId
+        Int cost
+    }
+```
 
-This is the **core billing and SMS boundary**.
+**Explanation**
 
-### Responsibilities
-
-* Owns SMS number
-* Owns wallet
-* Sends and receives SMS
-* Pays for usage
-* Has isolated audit logs
-
-### Key Fields
-
-| Field           | Description                             |
-| --------------- | --------------------------------------- |
-| `ghlLocationId` | Unique ID from GoHighLevel              |
-| `phoneNumber`   | Nigerian local number (+234)            |
-| `smsProvider`   | Provider used (Termii, Sendchamp, etc.) |
-| `isActive`      | Soft-disable flag                       |
-
-### Relationships
-
-* **One Location → One Wallet**
-* **One Location → Many SmsMessages**
-* **One Location → Many Payments**
-* **One Location → Many AuditLogs**
-
-### Notes
-
-* Billing and limits are enforced **at location level**
-* Deactivating a location stops SMS immediately
+* **Single SMS** → `isBulk = false`
+* **Bulk SMS** → `isBulk = true`, shared `bulkId`
+* One row per **recipient**
+* No separate bulk table needed
 
 ---
 
-## 5. Wallet
+## 🏷 Sender ID Management
 
-### Purpose
+```mermaid
+erDiagram
+    Location ||--o{ SenderId : requests
+    SenderId ||--o{ SmsMessage : used_in
 
-Stores **SMS credits** for a location.
+    SenderId {
+        String senderId
+        SenderIdStatus status
+        Boolean isActive
+    }
+```
 
-### Design Decisions
+**Explanation**
 
-* Balance is stored as an integer
-* Represents **kobo or SMS units**
-* Wallet never goes negative
-
-### Key Fields
-
-| Field        | Description     |
-| ------------ | --------------- |
-| `balance`    | Current balance |
-| `currency`   | NGN             |
-| `locationId` | Owner           |
-
-### Relationships
-
-* **One Wallet → Many WalletTransactions**
-
-### Rules
-
-* Wallet updates **must be transactional**
-* Wallet balance cannot be manually edited
-* Every change must have a transaction record
+* Sender IDs belong to a **location**
+* Approval is required before usage
+* One sender ID can be used for many messages
 
 ---
 
-## 6. WalletTransaction
+## 💳 Payments (Paystack)
 
-### Purpose
+```mermaid
+erDiagram
+    Location ||--o{ Payment : makes
 
-Immutable ledger of **all wallet movements**.
+    Payment {
+        String paystackRef
+        Int amount
+        PaymentStatus status
+    }
+```
 
-### Why It Exists
+**Explanation**
 
-* Financial accountability
-* Dispute resolution
-* Audits
-* Reconciliation
-
-### Key Fields
-
-| Field          | Description               |
-| -------------- | ------------------------- |
-| `type`         | DEBIT or CREDIT           |
-| `amount`       | Amount changed            |
-| `reason`       | sms_send, topup, refund   |
-| `balanceAfter` | Balance after transaction |
-
-### Relationships
-
-* **Many Transactions → One Wallet**
-
-### Rules
-
-* Never updated or deleted
-* Always append-only
-* Generated automatically by backend logic
+* Payments fund the wallet
+* Wallet credits are created **after successful payment**
 
 ---
 
-## 7. SmsMessage
+## 🔔 Webhooks & Auditing
 
-### Purpose
+```mermaid
+erDiagram
+    Location ||--o{ WebhookLog : receives
+    Location ||--o{ AuditLog : generates
+    AdminUser ||--o{ AuditLog : performs
 
-Tracks **every SMS**, both incoming and outgoing.
+    WebhookLog {
+        String event
+        Boolean processed
+    }
 
-### Why This Table Is Critical
+    AuditLog {
+        AuditAction action
+        String description
+    }
+```
 
-* Billing
-* Delivery tracking
-* User history
-* Admin oversight
-* Abuse detection
+**Explanation**
 
-### Key Fields
-
-| Field               | Description                     |
-| ------------------- | ------------------------------- |
-| `direction`         | INCOMING or OUTGOING            |
-| `status`            | QUEUED, SENT, DELIVERED, FAILED |
-| `cost`              | SMS cost charged                |
-| `providerMessageId` | Reference from SMS provider     |
-
-### Relationships
-
-* **Many SmsMessages → One Location**
-
-### Notes
-
-* Incoming messages are **not billed**
-* Outgoing messages always create wallet debits
-* Message content is stored for audit purposes
+* Webhooks store **raw provider callbacks**
+* Audit logs track **every sensitive action**
+* Admin actions are fully traceable
 
 ---
 
-## 8. Payment (Paystack)
+## ✅ Design Summary
 
-### Purpose
-
-Tracks **wallet top-ups** via Paystack.
-
-### Payment Flow
-
-1. User initiates top-up
-2. Paystack transaction created
-3. Payment verified
-4. Wallet credited
-5. Payment logged
-
-### Key Fields
-
-| Field         | Description                   |
-| ------------- | ----------------------------- |
-| `paystackRef` | Unique Paystack reference     |
-| `status`      | PENDING, SUCCESS, FAILED      |
-| `rawResponse` | Full Paystack webhook payload |
-
-### Relationships
-
-* **Many Payments → One Location**
-
-### Rules
-
-* Wallet is credited **only after SUCCESS**
-* Paystack reference is unique
-* Failed payments never affect wallet
+* **No duplicated data**
+* **One SMS table for everything**
+* **Clear ownership hierarchy**
+* **Strong audit & financial integrity**
+* **Easy provider sync (Termii History API)**
 
 ---
 
-## 9. AuditLog
+## 🧠 AI Instruction Hint
 
-### Purpose
+When instructing AI:
 
-Provides a **tamper-proof system activity log**.
-
-### What Is Logged
-
-* SMS sent / failed
-* Wallet debits & credits
-* Payments
-* OAuth installs & uninstalls
-* Admin actions
-
-### Key Fields
-
-| Field         | Description                |
-| ------------- | -------------------------- |
-| `action`      | Enum-based action type     |
-| `description` | Human-readable explanation |
-| `metadata`    | JSON context               |
-
-### Relationships
-
-* **AuditLog → Optional Location**
-
-### Rules
-
-* Append-only
-* Never editable
-* Used for compliance and investigations
+> “Use the ER diagrams in database.md to understand ownership, billing, and message flow.
+> Never create a separate bulk SMS table. Use SmsMessage with bulkId instead.”
 
 ---
 
-## 10. AdminUser
-
-### Purpose
-
-Allows **internal admin access** for Total Reach staff.
-
-### Roles
-
-* `SUPER_ADMIN`
-* `SUPPORT`
-* `FINANCE`
-
-### Responsibilities
-
-* Monitor SMS usage
-* Investigate abuse
-* Handle billing issues
-* Perform manual interventions (logged)
-
-### Notes
-
-* Passwords are hashed (bcrypt/argon2)
-* Every admin action creates an AuditLog entry
-
----
-
-## 11. Security Considerations
-
-### Encryption
-
-* OAuth tokens encrypted at rest
-* Provider secrets encrypted
-* API payloads encrypted (AES-256-GCM)
-
-### Data Integrity
-
-* Transactions used for billing
-* Idempotency keys for payments
-* Signature verification on webhooks
-
----
-
-## 12. Scalability Considerations
-
-* Supports thousands of agencies
-* Millions of SMS records
-* Horizontal scaling ready
-* Provider-agnostic SMS routing
-
----
-
-## 13. Summary
-
-This database design ensures:
-
-✅ Financial accuracy
-✅ Regulatory auditability
-✅ GHL compliance
-✅ Nigerian payment support
-✅ Enterprise-grade security
-
-It is designed to support **real money, real traffic, and real audits**.
-
-````
-
-
+**ER Diagram Status:** Final
+**Compatible With:** GitHub, Mermaid, AI agents
+**Last Updated:** December 2025
